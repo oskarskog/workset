@@ -22,7 +22,11 @@ from workset.repositories import add_repo, remove_repo
 from workset.skills import bundled_skill, install_skill, skill_destination
 from workset.storage import anchored, atomic_write, config_lock, find_config, read_config
 
-app = typer.Typer(no_args_is_help=True, help="Feature workspaces for multi-repository projects.")
+app = typer.Typer(
+    no_args_is_help=True,
+    help="Feature workspaces for multi-repository projects.",
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
 repo_app = typer.Typer(no_args_is_help=True, help="Manage repositories in the workspace config.")
 feature_app = typer.Typer(no_args_is_help=True, help="Create, open and inspect feature workspaces.")
 skill_app = typer.Typer(no_args_is_help=True, help="Manage the bundled agent skill.")

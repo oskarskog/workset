@@ -5,6 +5,37 @@ from typer.testing import CliRunner
 from workset.cli import app
 
 
+def command_paths(command, prefix=()):
+    yield prefix
+    for name, child in getattr(command, "commands", {}).items():
+        yield from command_paths(child, (*prefix, name))
+
+
+@pytest.mark.parametrize(
+    "path", list(command_paths(get_command(app))), ids=lambda path: " ".join(path) or "root"
+)
+def test_short_help_matches_long_help_at_every_level(tmp_path, monkeypatch, path):
+    monkeypatch.chdir(tmp_path)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("help must not load configuration or execute a command")
+
+    monkeypatch.setattr("workset.cli.configuration", forbidden)
+    monkeypatch.setattr("workset.cli.find_config", forbidden)
+    before = set(tmp_path.iterdir())
+    args = ["--config", str(tmp_path / "missing.yaml"), *path]
+    runner = CliRunner()
+    short = runner.invoke(app, [*args, "-h"])
+    long = runner.invoke(app, [*args, "--help"])
+    assert short.exit_code == 0, short.output
+    assert long.exit_code == 0, long.output
+    assert short.stdout == long.stdout
+    assert "Usage:" in short.stdout
+    assert "-h" in short.stdout
+    assert "--help" in short.stdout
+    assert set(tmp_path.iterdir()) == before
+
+
 def test_commands_are_organized_by_resource():
     root = get_command(app)
     assert set(root.commands) == {"init", "doctor", "repo", "feature", "skill"}

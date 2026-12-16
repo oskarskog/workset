@@ -18,8 +18,8 @@ workset skill install              Install agent instructions in an existing wor
 
 Optional GitHub integration only reads PRs and check results. Publishing, tracker
 synchronization, integration-test adapters, and cleanup are not implemented yet.
-Use `workset <group> --help` for group-specific commands. The former flat command
-names are no longer supported.
+Both `-h` and `--help` work at every level: `workset -h`, `workset repo -h`,
+and `workset repo add -h`. The former flat command names are no longer supported.
 
 ## Requirements and installation
 

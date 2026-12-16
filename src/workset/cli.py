@@ -14,7 +14,7 @@ from rich.table import Table
 from rich.text import Text
 
 from workset import __version__
-from workset.features import get_feature, local_status, repo_details, start_feature
+from workset.features import get_feature, list_features, local_status, repo_details, start_feature
 from workset.git import execute
 from workset.github import api_pages, remote_status
 from workset.models import RepoConfig, WorksetError, WorkspaceConfig, safe_component
@@ -285,6 +285,52 @@ def doctor(
                 "be shared at the same absolute paths. Host visibility cannot be proven here."
             )
         if not result["ok"]:
+            raise typer.Exit(1)
+    except (WorksetError, OSError) as exc:
+        fail(exc)
+
+
+@feature_app.command("list")
+def list_feature_workspaces(
+    ctx: typer.Context,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+):
+    """List ongoing local worksets from manifests, including partially created ones."""
+    try:
+        path, config = configuration(ctx)
+        rows = list_features(path, config)
+        root = anchored(path, config.feature_root)
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    {"config": str(path), "feature_root": str(root), "features": rows}, indent=2
+                )
+            )
+        elif not rows:
+            typer.echo(f"No ongoing features found in {root}.")
+        else:
+            console.print(Text(f"Feature root: {root}"))
+            table = Table("Feature", "Title", "Repos", "Creation", "Created")
+            for row in rows:
+                created = row["created_at"]
+                table.add_row(
+                    *(
+                        Text(value)
+                        for value in (
+                            row["id"],
+                            row["title"] or "—",
+                            ", ".join(row["repos"]) or "—",
+                            row["creation"],
+                            created.split("T", 1)[0] if created else "—",
+                        )
+                    )
+                )
+            console.print(table)
+            typer.echo("Creation is recorded setup progress, not Git health or PR/release status.")
+            for row in rows:
+                if row["error"]:
+                    errors.print(f"{row['id']}: {row['error']}", markup=False)
+        if any(row["error"] for row in rows):
             raise typer.Exit(1)
     except (WorksetError, OSError) as exc:
         fail(exc)

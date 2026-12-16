@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ def test_bundled_skill_is_valid_and_generic():
     assert metadata["description"]
     assert "workset" in body
     assert text.count("```") % 2 == 0
-    assert "hive" not in text.lower()
+    assert re.search(r"\bhive\b", text, flags=re.IGNORECASE) is None
 
 
 def test_init_includes_skill_in_current_root_by_default(tmp_path, repository_factory, monkeypatch):

@@ -12,7 +12,7 @@ This is the **local-workflow MVP**, organized into command groups:
 workset init [--include-skill]     Initialize the workspace configuration
 workset doctor                    Validate configuration and clones
 workset repo list|add|remove       Manage configured repositories
-workset feature start|open|status  Manage feature workspaces
+workset feature list|start|open|status  Manage feature workspaces
 workset skill install              Install agent instructions in an existing workspace
 ```
 
@@ -51,6 +51,7 @@ Given sibling clones `api/`, `web/`, and `docs/`, run from their parent:
 ```bash
 workset init --repo api=api --repo web=web --repo docs=docs
 workset doctor
+workset feature list
 workset feature start FEATURE-42 --title "User preferences" --repos api,web,docs --dry-run
 workset feature start FEATURE-42 --title "User preferences" --repos api,web,docs
 workset feature open FEATURE-42
@@ -197,6 +198,30 @@ comments and formatting are not. Edits take an exclusive configuration lock;
 feature creation takes a shared lock so it cannot race with removal. The empty
 `.workset.yaml.lock` file beside the default config remains after use; locks release
 on process exit. Manual editors and external Git operations do not use these locks.
+
+## List ongoing features
+
+```bash
+workset feature list
+workset feature list --json
+```
+
+This lists worksets recorded under the configured feature root, sorted by ID.
+The table shows IDs, titles, repositories, creation progress and creation dates.
+JSON also includes branches, directory paths, per-repo setup states and errors.
+No feature ID is required, and listing never invokes Git, fetches, contacts GitHub,
+or creates directories or locks. Missing clones do not prevent listing.
+
+Here, **ongoing** means the local workset still exists. Workset has no completed or
+archived lifecycle state yet; merged PRs are not automatically excluded. `ready`
+means setup was recorded as complete, not that the worktree is clean or the feature
+is delivered. Use `feature status <ID>` for current Git health and `--github` there
+for remote status. Partially created worksets appear as `incomplete`.
+
+Malformed/unreadable manifests and symlinked feature entries appear as `unknown`
+with an error rather than being silently hidden or followed. Other readable
+features remain listed, but the command exits nonzero when any entry has an error.
+A missing feature root produces an empty listing without creating it.
 
 ## Layout and recovery
 

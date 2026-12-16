@@ -59,6 +59,20 @@ edits config; it refuses the last repo or aliases used by existing feature
 manifests. Do not edit manifests to bypass this check. Dry-run makes no changes;
 actual config edits preserve values but rewrite YAML comments/formatting.
 
+## Find ongoing features
+
+```bash
+workset --config "$WORKSET_CONFIG" feature list
+workset --config "$WORKSET_CONFIG" feature list --json
+```
+
+This reads local manifests only; it does not inspect Git or query GitHub. All
+recorded worksets remain listed until retired, including partial creations; there
+is no completed/archive lifecycle state yet. `ready` means recorded setup progress,
+not Git health or delivery. Unknown entries have errors and make the command exit
+nonzero; do not silently ignore them. Use `feature status <ID>` to inspect a selected
+feature before resuming it instead of guessing its ID or creating a duplicate.
+
 ## Start a feature
 
 Before creating resources:
@@ -149,7 +163,7 @@ normally remain after use; their existence alone does not mean a lock is held.
 ## Publishing and security boundaries
 
 The MVP provides workspace-level `init` and `doctor`, `repo add/list/remove`,
-`feature start/open/status`, and `skill install`. Use `workset <group> --help` to
+`feature list/start/open/status`, and `skill install`. Use `workset <group> --help` to
 inspect a group's commands; do not use the former flat command names. It does **not**
 provide `publish`, tracker synchronization, integration adapters, or cleanup.
 Do not invent commands for these operations.

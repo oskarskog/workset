@@ -3,6 +3,7 @@
 import re
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal, TypedDict
 
 from workset.git import Git
 from workset.models import Feature, FeatureRepo, WorksetError, WorkspaceConfig
@@ -275,6 +276,58 @@ def get_feature(config_path: Path, config: WorkspaceConfig, feature_id: str):
     feature = read_feature(directory)
     validate_feature(config_path, config, directory, feature)
     return feature, directory
+
+
+class FeatureSummary(TypedDict):
+    id: str
+    title: str | None
+    branch: str | None
+    created_at: str | None
+    directory: str
+    repos: dict[str, Literal["pending", "branch-created", "ready"]]
+    creation: Literal["ready", "incomplete", "unknown"]
+    error: str | None
+
+
+def list_features(config_path: Path, config: WorkspaceConfig) -> list[FeatureSummary]:
+    """List recorded worksets, not Git health or delivery status; never follow entry symlinks."""
+    root = anchored(config_path, config.feature_root)
+    if not root.exists():
+        return []
+    if not root.is_dir():
+        raise WorksetError(f"Feature root is not a directory: {root}")
+    summaries: list[FeatureSummary] = []
+    for directory in sorted(root.iterdir()):
+        if directory.name == ".locks":
+            continue
+        if not directory.is_symlink() and not directory.is_dir():
+            continue
+        summary: FeatureSummary = {
+            "id": directory.name,
+            "title": None,
+            "branch": None,
+            "created_at": None,
+            "directory": str(directory),
+            "repos": {},
+            "creation": "unknown",
+            "error": None,
+        }
+        try:
+            checked = feature_path(root, directory.name)
+            feature = read_feature(checked)
+            summary["title"] = feature.title
+            summary["branch"] = feature.branch
+            summary["created_at"] = feature.created_at
+            summary["repos"] = {alias: entry.state for alias, entry in feature.repos.items()}
+            summary["creation"] = (
+                "ready"
+                if all(entry.state == "ready" for entry in feature.repos.values())
+                else "incomplete"
+            )
+        except (WorksetError, OSError) as exc:
+            summary["error"] = str(exc)
+        summaries.append(summary)
+    return summaries
 
 
 def local_status(feature: Feature) -> list[dict]:

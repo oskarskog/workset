@@ -59,6 +59,27 @@ sibling directories. Inside a generated worktree, pass `--config` if the config
 is not in an ancestor directory. Every command uses an explicit feature ID in
 this version. IDs are local identifiers, not implicitly GitHub issue numbers.
 
+## Agent skill
+
+To include agent instructions when initializing a workspace, add `--include-skill`:
+
+```bash
+workset init --repo api=api --repo web=web --include-skill
+```
+
+This installs the bundled skill at `.agents/skills/workset/SKILL.md` in the workspace
+root (the directory containing `workset.yaml`). With an explicit `--config`, the
+skill is installed beside that configuration, not in the invocation directory or
+under `--feature-root`. The skill ships with the tool, including wheel installs;
+no download or access to the tool's source checkout is required.
+
+The flag is optional. It refuses to overwrite an existing skill or follow symlinks
+in its destination, and leaves unrelated skills intact. Use `--dry-run` to preview
+both the configuration and skill paths without writing either. Initialization
+still refuses an existing configuration; this flag is not an update command for
+already initialized workspaces. If installation fails after the configuration is
+written, the error explicitly reports that the configuration was retained.
+
 ## Configuration
 
 `init` validates your clones and their `origin` remotes, then creates:

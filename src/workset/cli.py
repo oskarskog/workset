@@ -17,6 +17,7 @@ from workset.features import get_feature, local_status, repo_details, start_feat
 from workset.git import execute
 from workset.github import api_pages, remote_status
 from workset.models import RepoConfig, WorksetError, WorkspaceConfig, safe_component
+from workset.skills import bundled_skill, install_skill, skill_destination
 from workset.storage import anchored, atomic_write, find_config, read_config
 
 app = typer.Typer(no_args_is_help=True, help="Feature workspaces for multi-repository projects.")
@@ -62,6 +63,13 @@ def init(
     feature_root: Annotated[str, typer.Option(help="Relative to the configuration file.")] = (
         ".workset/features"
     ),
+    include_skill: Annotated[
+        bool,
+        typer.Option(
+            "--include-skill",
+            help="Install the agent skill under .agents/skills/workset beside the config file.",
+        ),
+    ] = False,
     dry_run: bool = False,
 ):
     """Create configuration for existing clones. Never clone or fetch repositories."""
@@ -81,12 +89,24 @@ def init(
         config = WorkspaceConfig(feature_root=feature_root, repos=entries)
         for alias in config.repos:
             repo_details(path, config, alias)
+        skill_path = skill_destination(path.parent) if include_skill else None
+        skill_content = bundled_skill() if include_skill else None
         if dry_run:
             typer.echo(json.dumps(config.model_dump(), indent=2))
             typer.echo(f"Would write {path}; no changes made.")
+            if skill_path is not None:
+                typer.echo(f"Would install agent skill at {skill_path}; no changes made.")
         else:
             atomic_write(path, config.model_dump())
             typer.echo(f"Created {path}")
+            if skill_content is not None:
+                try:
+                    installed = install_skill(path.parent, skill_content)
+                except (WorksetError, OSError) as exc:
+                    raise WorksetError(
+                        f"Configuration was created at {path}, but skill installation failed: {exc}"
+                    ) from exc
+                typer.echo(f"Installed agent skill at {installed}")
             typer.echo("Review remote/base settings before starting a workset.")
     except (WorksetError, ValueError, OSError) as exc:
         fail(exc)

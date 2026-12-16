@@ -18,6 +18,7 @@ from workset.features import get_feature, list_features, local_status, repo_deta
 from workset.git import execute
 from workset.github import api_pages, remote_status
 from workset.models import RepoConfig, WorksetError, WorkspaceConfig, safe_component
+from workset.publishing import push_feature
 from workset.repositories import add_repo, remove_repo
 from workset.skills import bundled_skill, install_skill, skill_destination
 from workset.storage import anchored, atomic_write, config_lock, find_config, read_config
@@ -28,7 +29,9 @@ app = typer.Typer(
     context_settings={"help_option_names": ["-h", "--help"]},
 )
 repo_app = typer.Typer(no_args_is_help=True, help="Manage repositories in the workspace config.")
-feature_app = typer.Typer(no_args_is_help=True, help="Create, open and inspect feature workspaces.")
+feature_app = typer.Typer(
+    no_args_is_help=True, help="Create, inspect and publish feature workspaces."
+)
 skill_app = typer.Typer(no_args_is_help=True, help="Manage the bundled agent skill.")
 app.add_typer(repo_app, name="repo")
 app.add_typer(feature_app, name="feature")
@@ -368,6 +371,40 @@ def start(
                 + shlex.join(["workset", "--config", str(path), "feature", "open", feature.id])
             )
     except (WorksetError, ValidationError, OSError) as exc:
+        fail(exc)
+
+
+@feature_app.command()
+def push(
+    ctx: typer.Context,
+    feature_id: str,
+    repos: Annotated[
+        str | None, typer.Option(help="Comma-separated feature repos; defaults to all.")
+    ] = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option(help="Validate and preview locally without pushing or setting upstreams."),
+    ] = False,
+):
+    """Push feature branches to origin and set their upstreams. Requires Git write access."""
+    try:
+        path = find_config(ctx.obj["config"])
+        with nullcontext() if dry_run else config_lock(path, shared=True):
+            config = read_config(path)
+            aliases = [alias.strip() for alias in repos.split(",")] if repos is not None else None
+            plans = push_feature(path, config, feature_id, aliases, dry_run=dry_run)
+        if dry_run:
+            typer.echo(json.dumps(plans, indent=2))
+            typer.echo("Would push to origin HEAD and set upstreams; no changes made.")
+        else:
+            for plan in plans:
+                if diagnostics := plan.get("diagnostics"):
+                    errors.print(f"{plan['repo']}:\n{diagnostics}", markup=False)
+                typer.echo(f"Pushed {plan['repo']}: {plan['branch']} (origin upstream verified).")
+        for plan in plans:
+            if plan["dirty"]:
+                typer.echo(f"{plan['repo']}: uncommitted changes are not included in the push.")
+    except (WorksetError, OSError) as exc:
         fail(exc)
 
 

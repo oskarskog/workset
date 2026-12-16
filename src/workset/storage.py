@@ -99,7 +99,7 @@ def read_feature(directory: Path) -> Feature:
 
 @contextmanager
 def config_lock(path: Path, *, shared: bool = False):
-    """Serialize edits; feature creation takes a shared lock while reading/using config."""
+    """Serialize edits; feature operations share the lock while reading/using config."""
     try:
         import fcntl
     except ImportError as exc:
@@ -113,7 +113,7 @@ def config_lock(path: Path, *, shared: bool = False):
             fcntl.flock(stream, mode | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise WorksetError(
-                f"Configuration is in use by another edit or feature start: {path}"
+                f"Configuration is in use by another edit or feature operation: {path}"
             ) from exc
         try:
             yield

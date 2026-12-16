@@ -40,7 +40,7 @@ def test_commands_are_organized_by_resource():
     root = get_command(app)
     assert set(root.commands) == {"init", "doctor", "repo", "feature", "skill"}
     assert set(root.commands["repo"].commands) == {"list", "add", "remove"}
-    assert set(root.commands["feature"].commands) == {"list", "start", "open", "status"}
+    assert set(root.commands["feature"].commands) == {"list", "start", "open", "status", "push"}
     assert set(root.commands["skill"].commands) == {"install"}
 
 
@@ -48,7 +48,7 @@ def test_commands_are_organized_by_resource():
     ("group", "commands"),
     [
         ("repo", ["list", "add", "remove"]),
-        ("feature", ["list", "start", "open", "status"]),
+        ("feature", ["list", "start", "open", "status", "push"]),
         ("skill", ["install"]),
     ],
 )

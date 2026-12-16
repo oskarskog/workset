@@ -160,10 +160,40 @@ reset, stash, rebase, force-push, or remove branches/worktrees as a recovery sho
 Report ownership or path mismatches and ask for a decision if needed. Lock files
 normally remain after use; their existence alone does not mean a lock is held.
 
+## Push feature branches
+
+Only when the user authorizes publishing, and from an environment with Git write
+access:
+
+```bash
+workset --config "$WORKSET_CONFIG" feature push FEATURE-42 --dry-run
+workset --config "$WORKSET_CONFIG" feature push FEATURE-42
+# Or select feature repositories explicitly:
+workset --config "$WORKSET_CONFIG" feature push FEATURE-42 --repos api,web
+```
+
+This pushes existing commits with `origin HEAD` and sets feature upstreams. It
+never stages/commits, force-pushes, or creates PRs. Uncommitted changes stay local.
+The default is all feature repos. Origins must match the recorded repository and
+have one matching push URL; mirror/fork targets are refused. Push/preview reject
+partial/promisor clones to avoid lazy fetches on supported Git versions. Planning
+skips submodule worktrees, so their uncommitted changes are not checked. Canonical
+origin fetch mappings must cover the feature branch; unsupported/narrow mappings
+are refused without being widened. Dry-run is local and cannot prove write access.
+
+After Git exits zero, Workset verifies upstream config/resolution and the tracking
+commit, and preserves sanitized Git diagnostics. If a branch is published but
+tracking fails, the command exits nonzero and reports that distinction. Later
+repos are not attempted; earlier pushes are not rolled back. Never delete Git
+config locks automatically. A failed request may still have been accepted by the
+remote; inspect before retrying.
+Do not use the read-only sandbox credential to attempt publishing or broaden its
+permissions; report the host-side command instead.
+
 ## Publishing and security boundaries
 
 The MVP provides workspace-level `init` and `doctor`, `repo add/list/remove`,
-`feature list/start/open/status`, and `skill install`. Use `workset <group> --help` to
+`feature list/start/open/status/push`, and `skill install`. Use `workset <group> --help` to
 inspect a group's commands; do not use the former flat command names. It does **not**
 provide `publish`, tracker synchronization, integration adapters, or cleanup.
 Do not invent commands for these operations.
@@ -171,8 +201,8 @@ Do not invent commands for these operations.
 - Respect the current environment's authorization and credential limits. With a
   read-only sandbox token, prepare local changes and report the host-side publishing
   steps; do not try to obtain write access or bypass the restriction.
-- Push/create PRs with ordinary Git/`gh` only when explicitly authorized in an
-  environment that permits writes. Never embed tokens in commands, manifests or logs.
+- Use `feature push`, manual Git pushes, or PR creation via `gh` only when explicitly
+  authorized in an environment that permits writes. Never embed tokens in commands, manifests or logs.
 - Shared host/sandbox worktrees require source clones, Git common directories and
   worktrees to be accessible at the same absolute paths. Clone-mode sandboxes need
   an explicit commit transfer; sharing a manifest is insufficient.

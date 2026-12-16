@@ -12,12 +12,13 @@ This is the **local-workflow MVP**, organized into command groups:
 workset init [--include-skill]     Initialize the workspace configuration
 workset doctor                    Validate configuration and clones
 workset repo list|add|remove       Manage configured repositories
-workset feature list|start|open|status  Manage feature workspaces
+workset feature list|start|open|status|push  Manage feature workspaces
 workset skill install              Install agent instructions in an existing workspace
 ```
 
-Optional GitHub integration only reads PRs and check results. Publishing, tracker
-synchronization, integration-test adapters, and cleanup are not implemented yet.
+GitHub API integration only reads PRs and check results. `feature push` explicitly
+publishes branches through Git using existing credentials. Automated PR creation,
+tracker synchronization, integration-test adapters, and cleanup are not implemented yet.
 Both `-h` and `--help` work at every level: `workset -h`, `workset repo -h`,
 and `workset repo add -h`. The former flat command names are no longer supported.
 
@@ -195,7 +196,7 @@ than being ignored. Missing source clones can still be removed if unused.
 Both edit commands support the global `--config` option and mutation-free
 `--dry-run`. Successful edits atomically rewrite YAML; values are preserved but
 comments and formatting are not. Edits take an exclusive configuration lock;
-feature creation takes a shared lock so it cannot race with removal. The empty
+feature creation and pushes take a shared lock so they cannot race with removal. The empty
 `.workset.yaml.lock` file beside the default config remains after use; locks release
 on process exit. Manual editors and external Git operations do not use these locks.
 
@@ -265,12 +266,60 @@ There is no cleanup command yet. Remove worktrees with ordinary Git commands
 **only after checking for uncommitted and unpushed work**. Remove the local
 feature directory last; do not delete Git worktree metadata manually.
 
+## Push feature branches
+
+From an environment authorized to write to the repositories (for example, your host):
+
+```bash
+workset feature push FEATURE-42 --dry-run
+workset feature push FEATURE-42
+# Or push selected feature repos only:
+workset feature push FEATURE-42 --repos api,web
+```
+
+This runs the equivalent of `git push -u origin HEAD` in each selected worktree,
+setting its upstream to `origin/<feature-branch>`. All feature repos are selected
+by default. It does not stage, commit, fetch, rebase, force-push, or create PRs.
+Uncommitted changes remain local; non-submodule changes are explicitly called out.
+Follow-tag and recursive-submodule pushes are disabled so only the selected branch
+is pushed. Planning does not inspect submodule worktrees (including their dirtiness)
+so a nested partial clone cannot trigger an implicit fetch.
+
+Every selected worktree and push target is validated before any push begins.
+`origin` must have a single push URL matching the repository recorded at creation;
+mirror remotes and fork destinations are refused. An alternate configured base
+remote does not change the push destination: this command always uses `origin`.
+The entire manifest's source identities must still be valid, even with `--repos`.
+Origin's fetch refspecs must use canonical `refs/heads/...:refs/remotes/origin/...`
+mappings and include the feature branch, via a wildcard or an explicit mapping.
+Negative/custom mappings and single-branch clones that only track the base are
+refused before publishing. Workset never silently widens these settings.
+
+Dry-run is a local, mutation-free plan: no push, network access, locks, or upstream
+changes. To guarantee this across the supported Git 2.40+ versions, push and its
+preview conservatively refuse repositories with partial/promisor metadata, even
+when their objects happen to be cached. Use a non-partial checkout instead. It cannot prove write access or whether the remote will accept the push.
+Actual pushes hold the config's shared lock and the feature lock, but cannot
+prevent a concurrent external Git operation. After a successful Git exit, Workset
+verifies the branch's origin/merge configuration, upstream resolution, and tracking
+commit before reporting **upstream verified**. Sanitized Git diagnostics are shown
+even when Git exits zero.
+
+If publishing or upstream verification fails, subsequent repos are not attempted.
+A branch accepted by Git but lacking usable tracking is reported as **branch
+published, upstream setup failed**, with a nonzero exit. `Completed` means both
+push and tracking were verified; `Published` records Git's successful push exits.
+Neither is rolled back, and existing Git config locks are never deleted by Workset.
+Verify remote state before retrying, because a connection failure can happen after
+a server accepts a push. Fix non-fast-forward, credential or local config errors
+explicitly; the tool never broadens credentials or retries with force.
+
 ## Status and GitHub permissions
 
 Local status requires no token and performs no fetch. Upstream ahead/behind
 counts use cached remote refs and may be stale. New workset branches have no
-upstream until you explicitly set one (typically when pushing). JSON output is
-available for `status` and `doctor`.
+upstream until you explicitly set one (for example, with `feature push`). JSON output
+is available for `feature list`, `feature status`, `repo list`, and `doctor`.
 
 `feature status --github` uses read-only REST calls through the existing `gh`
 configuration. It displays the latest matching PR (same repository, head and
@@ -280,7 +329,8 @@ is called out. API/auth failures produce `unknown` plus an error, never a fake
 "no PR" or passing check. Remote failures don't prevent local status; local
 inconsistency returns a nonzero exit code.
 
-A fine-grained PAT should select only the managed repositories, with:
+For read-only GitHub access, a fine-grained PAT should select only the managed
+repositories, with:
 
 - **Metadata: read** (automatic).
 - **Contents: read** for private Git fetches.
@@ -288,8 +338,14 @@ A fine-grained PAT should select only the managed repositories, with:
 - **Checks: read**
 - **Commit statuses: read** for check reporting.
 
-No write, Actions, Workflows, Issues or organization permission is needed by
-this MVP. Workset never reads a token value directly, stores credentials, runs
+Local development and read-only diagnostics need no write, Actions, Workflows,
+Issues or organization permissions. `feature push` additionally requires Git write
+access; for HTTPS with a fine-grained PAT this means **Contents: read and write**
+on the selected repositories. Pushing workflow-file changes may also require
+**Workflows: write**; do not grant it by default. Keep the sandbox token read-only
+and push from an authorized host when using the split-credential workflow.
+
+Workset never reads a token value directly, stores credentials, runs
 `gh auth setup-git`, or changes Git credential configuration. Fetch and GitHub
 API calls can use different existing credentials. A PAT authenticates HTTPS Git
 traffic, not SSH: SSH remotes still need working SSH authentication or an existing
@@ -311,11 +367,12 @@ Recommended flow:
 3. Prefer creating worksets from the host, then edit/test/commit in the sandbox.
 4. Review and push from the host with its write-enabled credentials.
 
-This MVP doesn't push anywhere. For example, on the host:
+On the host, after review:
 
 ```bash
+workset feature push FEATURE-42
+# PR creation is still a separate, explicitly authorized operation per repo:
 cd .workset/features/FEATURE-42/api
-git push -u origin HEAD
 gh pr create --draft
 ```
 
@@ -337,8 +394,8 @@ sources, package versions, services and container images using the owning
 projects' development settings. Workset currently makes no integration-test or
 reproducibility claim.
 
-Next stages: explicit host-side publishing with bounded PR descriptions and
-optional tracker linkage; one concrete integration scenario with pinned inputs
+Next stages: automated draft PR creation with bounded descriptions and optional
+tracker linkage; one concrete integration scenario with pinned inputs
 and evidence; conservative cleanup. No automatic committing, rebasing or merging.
 
 ## Development

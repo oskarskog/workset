@@ -1,0 +1,235 @@
+# Workset
+
+**Feature workspaces for multi-repository projects.**
+
+Workset groups isolated Git worktrees for one feature into a VS Code workspace.
+Your original checkouts stay on their current branches, including any uncommitted
+work. Each repository retains its own history, tests and pull requests.
+
+This is the **local-workflow MVP**: `init`, `doctor`, `start`, `open`, and `status`.
+Optional GitHub integration only reads PRs and check results. Publishing, tracker
+synchronization, integration-test adapters, and cleanup are not implemented yet.
+
+## Requirements and installation
+
+- macOS or Linux, Python 3.11+, Git 2.40+.
+- Existing clones with at least one commit on their remote base branch.
+- Optional: VS Code's `code` command and GitHub CLI `gh`.
+
+From this repository:
+
+```bash
+uv sync --locked
+uv run workset --help
+```
+
+Or install the CLI into an isolated environment:
+
+```bash
+uv tool install .
+workset --version
+```
+
+No dependency installation or code execution occurs in managed repositories as
+part of workspace creation, apart from Git's normal hook/filter behavior.
+
+## Quick start
+
+Given sibling clones `api/`, `web/`, and `docs/`, run from their parent:
+
+```bash
+workset init --repo api=api --repo web=web --repo docs=docs
+workset doctor
+workset start FEATURE-42 --title "User preferences" --repos api,web,docs --dry-run
+workset start FEATURE-42 --title "User preferences" --repos api,web,docs
+workset open FEATURE-42
+workset status FEATURE-42
+workset status FEATURE-42 --github
+```
+
+If not installed, substitute `uv run --project /path/to/workset workset` for
+`workset`. An explicit config works from anywhere:
+
+```bash
+workset --config /path/to/projects/workset.yaml status FEATURE-42 --json
+```
+
+Configuration lookup walks upward from the current directory; it never searches
+sibling directories. Inside a generated worktree, pass `--config` if the config
+is not in an ancestor directory. Every command uses an explicit feature ID in
+this version. IDs are local identifiers, not implicitly GitHub issue numbers.
+
+## Configuration
+
+`init` validates your clones and their `origin` remotes, then creates:
+
+```yaml
+schema_version: 1
+feature_root: .workset/features
+repos:
+  api:
+    path: api
+    remote: origin
+    # base: main                # optional; otherwise discover remote HEAD
+    # github: organization/api  # inferred for github.com SSH/HTTPS remotes
+  web:
+    path: web
+    remote: origin
+  docs:
+    path: docs
+    remote: origin
+```
+
+**All relative paths are anchored to the configuration file**, not to the shell's
+working directory. The feature root must be outside all configured source
+checkouts so creation does not add files to their working trees.
+Use a separate `--config` file for a different machine layout;
+there is no implicit local-overlay merging. Do not commit credentials. Add
+`.workset/` to the containing repository's `.gitignore` if applicable.
+
+Repo aliases and feature IDs must be 1–64 ASCII letters, digits, underscores or
+hyphens, beginning with a letter/digit. A workset only includes selected repos.
+The common branch is `feat/<ID>-<title-slug>`; titles need an ASCII letter/digit.
+Branches are not automatically adopted if they already exist. Fork head/base
+mappings and GitHub Enterprise API access are not supported in this MVP. Point
+`remote` at the single repository whose base and PRs you intend to use.
+
+`start` fetches the selected remote base branches. It does not merge, stash,
+reset, install packages, push, create PRs, or edit the original working files.
+The starting commit and base branch are recorded, not silently updated on retry.
+Starting a new feature needs remote access; an already completed start can be
+repeated without fetching. Dry-run never fetches or writes anything. If remote
+HEAD isn't cached, dry-run shows a placeholder; set `base` for an exact offline
+plan. A successful dry-run cannot guarantee a later network operation succeeds.
+
+## Layout and recovery
+
+```text
+.workset/features/
+  .locks/FEATURE-42.lock
+  FEATURE-42/
+    feature.yaml
+    feature.code-workspace
+    api/
+    web/
+    docs/
+```
+
+`feature.yaml` records resolved repository identities, source and worktree paths,
+base branches and commits, and creation progress. It contains no tokens. Treat it
+as ownership metadata: do not hand-edit it to adopt unrelated branches.
+
+Intent is atomically saved before branch/worktree creation. If creation stops,
+existing resources remain intact:
+
+```bash
+# Inspect the error, resolve its cause, then resume the same intent:
+workset status FEATURE-42
+workset start FEATURE-42
+```
+
+Retries reconcile the manifest against Git and refuse changed identities,
+unexpected paths, branches checked out elsewhere, missing completed worktrees,
+and ambiguous partial branches. There is no automatic rollback. POSIX locks
+release on process exit; the harmless lock files remain. Workset cannot protect
+against a concurrent external Git operation or a malicious process modifying
+its state. Run it only against trusted local configuration and clones.
+
+The generated VS Code workspace is created once and can be customized. Workset
+does not install VS Code tasks or extensions. VS Code itself may execute
+workspace settings/tasks according to its trust settings; review repositories
+before trusting them.
+
+There is no cleanup command yet. Remove worktrees with ordinary Git commands
+**only after checking for uncommitted and unpushed work**. Remove the local
+feature directory last; do not delete Git worktree metadata manually.
+
+## Status and GitHub permissions
+
+Local status requires no token and performs no fetch. Upstream ahead/behind
+counts use cached remote refs and may be stale. New workset branches have no
+upstream until you explicitly set one (typically when pushing). JSON output is
+available for `status` and `doctor`.
+
+`status --github` uses read-only REST calls through the existing `gh`
+configuration. It displays the latest matching PR (same repository, head and
+base), check runs and commit statuses. These are **not** a branch-protection,
+review-approval or merge-readiness verdict. A PR head differing from local work
+is called out. API/auth failures produce `unknown` plus an error, never a fake
+"no PR" or passing check. Remote failures don't prevent local status; local
+inconsistency returns a nonzero exit code.
+
+A fine-grained PAT should select only the managed repositories, with:
+
+- **Metadata: read** (automatic).
+- **Contents: read** for private Git fetches.
+- **Pull requests: read** for PR lookup.
+- **Checks: read**
+- **Commit statuses: read** for check reporting.
+
+No write, Actions, Workflows, Issues or organization permission is needed by
+this MVP. Workset never reads a token value directly, stores credentials, runs
+`gh auth setup-git`, or changes Git credential configuration. Fetch and GitHub
+API calls can use different existing credentials. A PAT authenticates HTTPS Git
+traffic, not SSH: SSH remotes still need working SSH authentication or an existing
+Git URL rewrite. Don't forward write-capable SSH credentials into a sandbox you
+intend to keep read-only. Workset never rewrites those settings. `doctor --github` probes an
+actual read endpoint rather than relying on `gh auth status` (which can be
+misleading under an authentication proxy).
+
+Git and `gh` errors redact standard GitHub token formats and URL credentials,
+but don't put secrets in repo paths, configuration, or arbitrary error messages.
+
+## Host + read-only sandbox
+
+Recommended flow:
+
+1. Install Workset on the host and in the sandbox.
+2. Put config, original clones **including their Git common directories**, and
+   feature worktrees in shared storage at the same absolute paths.
+3. Prefer creating worksets from the host, then edit/test/commit in the sandbox.
+4. Review and push from the host with its write-enabled credentials.
+
+This MVP doesn't push anywhere. For example, on the host:
+
+```bash
+cd .workset/features/FEATURE-42/api
+git push -u origin HEAD
+gh pr create --draft
+```
+
+Read-only GitHub credentials do not prevent local commits. In direct-mount
+sandboxes these commits are visible on the host. Clone-mode sandboxes need an
+explicit transfer/fetch of commits first; merely copying a manifest is not
+sufficient. `doctor` displays resolved paths, but cannot prove visibility from
+another machine. Workset refuses path/identity changes rather than silently
+rewriting worktree metadata.
+
+## Boundaries and next steps
+
+Git owns checkout state; GitHub owns PR/check state; the local manifest owns
+layout and creation choices. Human feature scope and delivery order can live in
+a tracking issue, but this version does not synchronize one.
+
+Matching branches do **not** wire runtime dependencies together. Select template
+sources, package versions, services and container images using the owning
+projects' development settings. Workset currently makes no integration-test or
+reproducibility claim.
+
+Next stages: explicit host-side publishing with bounded PR descriptions and
+optional tracker linkage; one concrete integration scenario with pinned inputs
+and evidence; conservative cleanup. No automatic committing, rebasing or merging.
+
+## Development
+
+```bash
+uv sync --locked
+uv run pytest
+uv run pyright
+uv run ruff check .
+uv run ruff format --check .
+```
+
+Tests use disposable local bare remotes and real Git worktrees. GitHub responses
+are mocked; no GitHub credentials, network access, or existing project changes
+are required.

@@ -1,0 +1,17 @@
+# Use in place: workset --config /path/to/hive/workset/examples/hive.yaml doctor
+# Paths are anchored to THIS file. Adjust them if you copy this configuration.
+schema_version: 1
+feature_root: ../../.workset/features
+repos:
+  core:
+    path: ../../core
+    remote: origin
+  cells:
+    path: ../../cells
+    remote: origin
+  vscode:
+    path: ../../vscode
+    remote: origin
+  apiary:
+    path: ../../apiary
+    remote: origin

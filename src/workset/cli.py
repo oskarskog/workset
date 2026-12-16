@@ -1,0 +1,295 @@
+"""Workset's local-first command line interface."""
+
+import json
+import shlex
+import shutil
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from pydantic import ValidationError
+from rich.console import Console
+from rich.table import Table
+from rich.text import Text
+
+from workset import __version__
+from workset.features import get_feature, local_status, repo_details, start_feature
+from workset.git import execute
+from workset.github import api_pages, remote_status
+from workset.models import RepoConfig, WorksetError, WorkspaceConfig, safe_component
+from workset.storage import anchored, atomic_write, find_config, read_config
+
+app = typer.Typer(no_args_is_help=True, help="Feature workspaces for multi-repository projects.")
+console = Console()
+errors = Console(stderr=True)
+
+
+def fail(exc: Exception) -> None:
+    errors.print(f"Error: {exc}", markup=False)
+    raise typer.Exit(1)
+
+
+def version_callback(value: bool) -> None:
+    if value:
+        typer.echo(__version__)
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    ctx: typer.Context,
+    config: Annotated[
+        Path | None, typer.Option("--config", "-c", help="Path to workset.yaml.")
+    ] = None,
+    version: Annotated[
+        bool, typer.Option("--version", callback=version_callback, is_eager=True)
+    ] = False,
+):
+    ctx.obj = {"config": config}
+
+
+def configuration(ctx: typer.Context):
+    path = find_config(ctx.obj["config"])
+    return path, read_config(path)
+
+
+@app.command()
+def init(
+    ctx: typer.Context,
+    repo: Annotated[
+        list[str], typer.Option("--repo", help="ALIAS=PATH; repeat for each existing checkout.")
+    ],
+    feature_root: Annotated[str, typer.Option(help="Relative to the configuration file.")] = (
+        ".workset/features"
+    ),
+    dry_run: bool = False,
+):
+    """Create configuration for existing clones. Never clone or fetch repositories."""
+    try:
+        path = (ctx.obj["config"] or Path.cwd() / "workset.yaml").expanduser().absolute()
+        if path.exists() or path.is_symlink():
+            raise WorksetError(f"Refusing to overwrite configuration: {path}")
+        entries = {}
+        for item in repo:
+            alias, separator, value = item.partition("=")
+            if not separator or not value:
+                raise WorksetError("--repo must be ALIAS=PATH.")
+            safe_component(alias)
+            if alias in entries:
+                raise WorksetError(f"Duplicate alias: {alias}")
+            entries[alias] = RepoConfig(path=value)
+        config = WorkspaceConfig(feature_root=feature_root, repos=entries)
+        for alias in config.repos:
+            repo_details(path, config, alias)
+        if dry_run:
+            typer.echo(json.dumps(config.model_dump(), indent=2))
+            typer.echo(f"Would write {path}; no changes made.")
+        else:
+            atomic_write(path, config.model_dump())
+            typer.echo(f"Created {path}")
+            typer.echo("Review remote/base settings before starting a workset.")
+    except (WorksetError, ValueError, OSError) as exc:
+        fail(exc)
+
+
+@app.command()
+def doctor(
+    ctx: typer.Context,
+    github: Annotated[
+        bool, typer.Option("--github", help="Also probe GitHub read access.")
+    ] = False,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+):
+    """Validate tools, configuration and source clones without modifying them."""
+    try:
+        path, config = configuration(ctx)
+        result = {
+            "config": str(path),
+            "feature_root": str(anchored(path, config.feature_root)),
+            "git": shutil.which("git"),
+            "code": shutil.which("code"),
+            "gh": shutil.which("gh"),
+            "repos": [],
+            "ok": True,
+        }
+        for alias in config.repos:
+            row = {"repo": alias, "ok": True}
+            try:
+                git, identity = repo_details(path, config, alias)
+                base = config.repos[alias].base
+                if base:
+                    git.check_branch(base)
+                row.update(path=str(git.path), common_dir=str(git.common_dir()), remote=identity)
+                if github:
+                    repository = config.repos[alias].github
+                    if repository is None and identity.startswith("github.com/"):
+                        repository = identity.removeprefix("github.com/")
+                    if repository is None:
+                        raise WorksetError("No GitHub repository configured or inferred.")
+                    api_pages(f"repos/{repository}")
+                    row["github"] = "readable"
+            except WorksetError as exc:
+                row.update(ok=False, error=str(exc))
+                result["ok"] = False
+            result["repos"].append(row)
+        if json_output:
+            typer.echo(json.dumps(result, indent=2))
+        else:
+            typer.echo(f"Configuration: {path}")
+            typer.echo(f"Feature root: {result['feature_root']}")
+            for row in result["repos"]:
+                typer.echo(
+                    f"{'OK' if row['ok'] else 'FAIL'} {row['repo']}: "
+                    f"{row.get('error', row.get('path', ''))}"
+                )
+            typer.echo(f"VS Code: {result['code'] or 'not found (open --print-path still works)'}")
+            typer.echo(f"GitHub CLI: {result['gh'] or 'not found (optional)'}")
+            typer.echo(
+                "Host/sandbox: source clones, Git common dirs and feature paths must all "
+                "be shared at the same absolute paths. Host visibility cannot be proven here."
+            )
+        if not result["ok"]:
+            raise typer.Exit(1)
+    except (WorksetError, OSError) as exc:
+        fail(exc)
+
+
+@app.command()
+def start(
+    ctx: typer.Context,
+    feature_id: Annotated[str, typer.Argument(help="Local workset ID, e.g. HIVE-142.")],
+    title: str | None = None,
+    repos: Annotated[str | None, typer.Option(help="Comma-separated configured aliases.")] = None,
+    dry_run: Annotated[
+        bool, typer.Option(help="Inspect a plan without fetching, writing or taking a lock.")
+    ] = False,
+):
+    """Create isolated branches/worktrees, or safely resume a partial creation."""
+    try:
+        path, config = configuration(ctx)
+        aliases = [alias.strip() for alias in repos.split(",")] if repos is not None else None
+        feature, directory = start_feature(
+            path, config, feature_id, title, aliases, dry_run=dry_run
+        )
+        if dry_run:
+            typer.echo(json.dumps(feature.model_dump(), indent=2))
+            typer.echo(f"Would create/resume {directory}; no changes made.")
+        else:
+            typer.echo(f"Ready: {feature.id} · {feature.title}")
+            typer.echo(f"Branch: {feature.branch}")
+            typer.echo(f"Workspace: {directory / 'feature.code-workspace'}")
+            typer.echo(
+                "Open with: " + shlex.join(["workset", "--config", str(path), "open", feature.id])
+            )
+    except (WorksetError, ValidationError, OSError) as exc:
+        fail(exc)
+
+
+@app.command(name="open")
+def open_feature(
+    ctx: typer.Context,
+    feature_id: str,
+    print_path: Annotated[bool, typer.Option(help="Only print the workspace path.")] = False,
+):
+    """Open a completed workset in VS Code; never run repository tasks."""
+    try:
+        path, config = configuration(ctx)
+        feature, directory = get_feature(path, config, feature_id)
+        if any(row["state"] != "ready" for row in local_status(feature)):
+            raise WorksetError("Workset is incomplete or inconsistent; inspect 'workset status'.")
+        workspace = directory / "feature.code-workspace"
+        if workspace.is_symlink() or not workspace.is_file():
+            raise WorksetError("Workspace file missing/unsafe; rerun 'workset start' to repair it.")
+        if print_path:
+            typer.echo(str(workspace))
+        else:
+            code = shutil.which("code")
+            if code is None:
+                raise WorksetError(
+                    "VS Code CLI not found; use --print-path or run open on the host."
+                )
+            execute([code, "--new-window", str(workspace)])
+    except (WorksetError, OSError) as exc:
+        fail(exc)
+
+
+@app.command()
+def status(
+    ctx: typer.Context,
+    feature_id: str,
+    github: Annotated[
+        bool, typer.Option("--github", help="Read PR/check state using existing gh credentials.")
+    ] = False,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+):
+    """Show local state. No fetch, no authentication required unless --github is given."""
+    try:
+        path, config = configuration(ctx)
+        feature, directory = get_feature(path, config, feature_id)
+        rows = local_status(feature)
+        if github:
+            for row in rows:
+                row["github"] = remote_status(feature, row["repo"])
+                remote = row["github"]
+                if remote["pr"]:
+                    remote["matches_local_commit"] = (
+                        row["commit"] == remote["pr"]["head"] and row["dirty"] is False
+                    )
+        result = {
+            "id": feature.id,
+            "title": feature.title,
+            "branch": feature.branch,
+            "directory": str(directory),
+            "repos": rows,
+            "tracking_refs_refreshed": False,
+        }
+        if json_output:
+            typer.echo(json.dumps(result, indent=2))
+        else:
+            console.print(Text(f"{feature.id} · {feature.title}"))
+            console.print(Text(feature.branch))
+            table = Table()
+            for heading in ("Repo", "Worktree", "Commits¹", "Upstream¹"):
+                table.add_column(heading)
+            if github:
+                table.add_column("PR")
+                table.add_column("Checks²")
+            for row in rows:
+                state = row["state"]
+                if state == "ready":
+                    state = "modified" if row["dirty"] else "clean"
+                tracking = "not set"
+                if row["upstream"]:
+                    tracking = f"↑{row['ahead']} ↓{row['behind']}"
+                commits = row["commits_since_base"]
+                cells = [
+                    row["repo"],
+                    state,
+                    "—" if commits is None else str(commits),
+                    tracking if row["state"] == "ready" else "—",
+                ]
+                if github:
+                    remote = row["github"]
+                    pr = remote["state"]
+                    if remote["pr"]:
+                        pr = f"#{remote['pr']['number']} {pr}"
+                        if remote["pr"]["draft"]:
+                            pr += " (draft)"
+                        if not remote["matches_local_commit"]:
+                            pr += " ≠ local"
+                    cells += [pr, remote["checks"]]
+                table.add_row(*(Text(cell) for cell in cells))
+            console.print(table)
+            typer.echo("¹ Since recorded base / cached upstream refs; no fetch performed.")
+            if github:
+                typer.echo(
+                    "² Check runs and commit statuses, not a mergeability or approval verdict."
+                )
+            for row in rows:
+                for error in (row["error"], row.get("github", {}).get("error")):
+                    if error:
+                        errors.print(f"{row['repo']}: {error}", markup=False)
+        if any(row["error"] for row in rows):
+            raise typer.Exit(1)
+    except (WorksetError, OSError) as exc:
+        fail(exc)

@@ -9,39 +9,40 @@ from typing import Annotated
 
 import typer
 from pydantic import ValidationError
-from rich.console import Console
-from rich.table import Table
-from rich.text import Text
 
 from workset import __version__
 from workset.features import get_feature, list_features, local_status, repo_details, start_feature
 from workset.git import execute
 from workset.github import api_pages, remote_status
 from workset.models import RepoConfig, WorksetError, WorkspaceConfig, safe_component
+from workset.output import print_table
 from workset.publishing import push_feature
 from workset.repositories import add_repo, remove_repo
 from workset.skills import bundled_skill, install_skill, skill_destination
 from workset.storage import anchored, atomic_write, config_lock, find_config, read_config
 
-app = typer.Typer(
-    no_args_is_help=True,
-    help="Feature workspaces for multi-repository projects.",
-    context_settings={"help_option_names": ["-h", "--help"]},
-)
-repo_app = typer.Typer(no_args_is_help=True, help="Manage repositories in the workspace config.")
-feature_app = typer.Typer(
-    no_args_is_help=True, help="Create, inspect and publish feature workspaces."
-)
-skill_app = typer.Typer(no_args_is_help=True, help="Manage the bundled agent skill.")
+
+def command_group(help_text: str) -> typer.Typer:
+    return typer.Typer(
+        no_args_is_help=True,
+        help=help_text,
+        rich_markup_mode=None,
+        pretty_exceptions_enable=False,
+        context_settings={"help_option_names": ["-h", "--help"], "color": False},
+    )
+
+
+app = command_group("Feature workspaces for multi-repository projects.")
+repo_app = command_group("Manage repositories in the workspace config.")
+feature_app = command_group("Create, inspect and publish feature workspaces.")
+skill_app = command_group("Manage the bundled agent skill.")
 app.add_typer(repo_app, name="repo")
 app.add_typer(feature_app, name="feature")
 app.add_typer(skill_app, name="skill")
-console = Console()
-errors = Console(stderr=True)
 
 
 def fail(exc: Exception) -> None:
-    errors.print(f"Error: {exc}", markup=False)
+    typer.echo(f"Error: {exc}", err=True, color=False)
     raise typer.Exit(1)
 
 
@@ -188,22 +189,20 @@ def list_repositories(
         if json_output:
             typer.echo(json.dumps({"config": str(path), "repos": rows}, indent=2))
         else:
-            console.print(Text(f"Configuration: {path}"))
-            table = Table("Repo", "Path", "Remote", "Base", "GitHub")
-            for alias, entry in config.repos.items():
-                table.add_row(
-                    *(
-                        Text(value)
-                        for value in (
-                            alias,
-                            entry.path,
-                            entry.remote,
-                            entry.base or "(remote default)",
-                            entry.github or "(auto)",
-                        )
-                    )
-                )
-            console.print(table)
+            typer.echo(f"Configuration: {path}")
+            print_table(
+                ["Repo", "Path", "Remote", "Base", "GitHub"],
+                [
+                    [
+                        alias,
+                        entry.path,
+                        entry.remote,
+                        entry.base or "(remote default)",
+                        entry.github or "(auto)",
+                    ]
+                    for alias, entry in config.repos.items()
+                ],
+            )
     except (WorksetError, OSError) as exc:
         fail(exc)
 
@@ -312,27 +311,24 @@ def list_feature_workspaces(
         elif not rows:
             typer.echo(f"No ongoing features found in {root}.")
         else:
-            console.print(Text(f"Feature root: {root}"))
-            table = Table("Feature", "Title", "Repos", "Creation", "Created")
+            typer.echo(f"Feature root: {root}")
+            table_rows = []
             for row in rows:
                 created = row["created_at"]
-                table.add_row(
-                    *(
-                        Text(value)
-                        for value in (
-                            row["id"],
-                            row["title"] or "—",
-                            ", ".join(row["repos"]) or "—",
-                            row["creation"],
-                            created.split("T", 1)[0] if created else "—",
-                        )
-                    )
+                table_rows.append(
+                    [
+                        row["id"],
+                        row["title"] or "-",
+                        ", ".join(row["repos"]) or "-",
+                        row["creation"],
+                        created.split("T", 1)[0] if created else "-",
+                    ]
                 )
-            console.print(table)
+            print_table(["Feature", "Title", "Repos", "Creation", "Created"], table_rows)
             typer.echo("Creation is recorded setup progress, not Git health or PR/release status.")
             for row in rows:
                 if row["error"]:
-                    errors.print(f"{row['id']}: {row['error']}", markup=False)
+                    typer.echo(f"{row['id']}: {row['error']}", err=True, color=False)
         if any(row["error"] for row in rows):
             raise typer.Exit(1)
     except (WorksetError, OSError) as exc:
@@ -363,7 +359,7 @@ def start(
             typer.echo(json.dumps(feature.model_dump(), indent=2))
             typer.echo(f"Would create/resume {directory}; no changes made.")
         else:
-            typer.echo(f"Ready: {feature.id} · {feature.title}")
+            typer.echo(f"Ready: {feature.id} - {feature.title}")
             typer.echo(f"Branch: {feature.branch}")
             typer.echo(f"Workspace: {directory / 'feature.code-workspace'}")
             typer.echo(
@@ -399,7 +395,7 @@ def push(
         else:
             for plan in plans:
                 if diagnostics := plan.get("diagnostics"):
-                    errors.print(f"{plan['repo']}:\n{diagnostics}", markup=False)
+                    typer.echo(f"{plan['repo']}:\n{diagnostics}", err=True, color=False)
                 typer.echo(f"Pushed {plan['repo']}: {plan['branch']} (origin upstream verified).")
         for plan in plans:
             if plan["dirty"]:
@@ -473,27 +469,25 @@ def status(
         if json_output:
             typer.echo(json.dumps(result, indent=2))
         else:
-            console.print(Text(f"{feature.id} · {feature.title}"))
-            console.print(Text(feature.branch))
-            table = Table()
-            for heading in ("Repo", "Worktree", "Commits¹", "Upstream¹"):
-                table.add_column(heading)
+            typer.echo(f"{feature.id} - {feature.title}")
+            typer.echo(feature.branch)
+            headings = ["Repo", "Worktree", "Commits", "Upstream"]
             if github:
-                table.add_column("PR")
-                table.add_column("Checks²")
+                headings += ["PR", "Checks"]
+            table_rows = []
             for row in rows:
                 state = row["state"]
                 if state == "ready":
                     state = "modified" if row["dirty"] else "clean"
                 tracking = "not set"
                 if row["upstream"]:
-                    tracking = f"↑{row['ahead']} ↓{row['behind']}"
+                    tracking = f"ahead {row['ahead']}, behind {row['behind']}"
                 commits = row["commits_since_base"]
                 cells = [
                     row["repo"],
                     state,
-                    "—" if commits is None else str(commits),
-                    tracking if row["state"] == "ready" else "—",
+                    "-" if commits is None else str(commits),
+                    tracking if row["state"] == "ready" else "-",
                 ]
                 if github:
                     remote = row["github"]
@@ -503,19 +497,19 @@ def status(
                         if remote["pr"]["draft"]:
                             pr += " (draft)"
                         if not remote["matches_local_commit"]:
-                            pr += " ≠ local"
+                            pr += " (differs from local)"
                     cells += [pr, remote["checks"]]
-                table.add_row(*(Text(cell) for cell in cells))
-            console.print(table)
-            typer.echo("¹ Since recorded base / cached upstream refs; no fetch performed.")
+                table_rows.append(cells)
+            print_table(headings, table_rows)
+            typer.echo("Since recorded base / cached upstream refs; no fetch performed.")
             if github:
                 typer.echo(
-                    "² Check runs and commit statuses, not a mergeability or approval verdict."
+                    "Check runs and commit statuses, not a mergeability or approval verdict."
                 )
             for row in rows:
                 for error in (row["error"], row.get("github", {}).get("error")):
                     if error:
-                        errors.print(f"{row['repo']}: {error}", markup=False)
+                        typer.echo(f"{row['repo']}: {error}", err=True, color=False)
         if any(row["error"] for row in rows):
             raise typer.Exit(1)
     except (WorksetError, OSError) as exc:

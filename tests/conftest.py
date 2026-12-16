@@ -68,6 +68,8 @@ def cli():
     runner = CliRunner()
 
     def invoke(path: Path, *args: str):
-        return runner.invoke(app, ["--config", str(path), *args])
+        result = runner.invoke(app, ["--config", str(path), *args], color=True)
+        assert "\x1b" not in result.output, "CLI output must not contain terminal escape sequences"
+        return result
 
     return invoke

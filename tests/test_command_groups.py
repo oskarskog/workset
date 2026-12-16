@@ -11,11 +11,20 @@ def command_paths(command, prefix=()):
         yield from command_paths(child, (*prefix, name))
 
 
+@pytest.mark.parametrize("force_color", [False, True], ids=["normal", "forced-color"])
 @pytest.mark.parametrize(
     "path", list(command_paths(get_command(app))), ids=lambda path: " ".join(path) or "root"
 )
-def test_short_help_matches_long_help_at_every_level(tmp_path, monkeypatch, path):
+def test_short_help_matches_long_help_at_every_level(tmp_path, monkeypatch, path, force_color):
     monkeypatch.chdir(tmp_path)
+    # Help must stay plain even when a caller/CI requests colored terminal output.
+    if force_color:
+        monkeypatch.setenv("FORCE_COLOR", "1")
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    else:
+        monkeypatch.delenv("FORCE_COLOR", raising=False)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
 
     def forbidden(*args, **kwargs):
         pytest.fail("help must not load configuration or execute a command")
@@ -25,10 +34,12 @@ def test_short_help_matches_long_help_at_every_level(tmp_path, monkeypatch, path
     before = set(tmp_path.iterdir())
     args = ["--config", str(tmp_path / "missing.yaml"), *path]
     runner = CliRunner()
-    short = runner.invoke(app, [*args, "-h"])
-    long = runner.invoke(app, [*args, "--help"])
+    short = runner.invoke(app, [*args, "-h"], color=force_color)
+    long = runner.invoke(app, [*args, "--help"], color=force_color)
     assert short.exit_code == 0, short.output
     assert long.exit_code == 0, long.output
+    assert "\x1b" not in short.output + long.output
+    assert not any(border in short.output for border in "╭╮╰╯│─")
     assert short.stdout == long.stdout
     assert "Usage:" in short.stdout
     assert "-h" in short.stdout

@@ -25,6 +25,9 @@ refuse to overwrite existing skills; `--dry-run` previews without writing.
 3. Check `workset --version` and `workset --help`. Use `workset doctor` to validate
    local repositories. Add `--github` only when remote read access is needed.
 
+CLI output (including help and errors) is plain text without colors or box borders.
+Use `--json` where available for structured data rather than parsing aligned columns.
+
 In the examples below, set `WORKSET_CONFIG` to the actual absolute configuration
 path. IDs, titles and repository aliases are illustrative; resolve them from the
 user's task and configuration before executing commands.

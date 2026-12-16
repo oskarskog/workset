@@ -60,7 +60,7 @@ def feature_path(root: Path, feature_id: str) -> Path:
 
 
 def atomic_write(path: Path, data: dict) -> None:
-    """Replace a single file atomically; callers hold the feature lock."""
+    """Replace a single file atomically; callers coordinate concurrent mutations."""
     if path.is_symlink():
         raise WorksetError(f"Refusing to overwrite symlink: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -95,6 +95,30 @@ def read_feature(directory: Path) -> Feature:
     if feature.id != directory.name:
         raise WorksetError(f"Manifest ID does not match directory: {directory}")
     return feature
+
+
+@contextmanager
+def config_lock(path: Path, *, shared: bool = False):
+    """Serialize edits; feature creation takes a shared lock while reading/using config."""
+    try:
+        import fcntl
+    except ImportError as exc:
+        raise WorksetError("This MVP requires macOS or Linux (POSIX file locks).") from exc
+    lock_path = path.with_name(f".{path.name}.lock")
+    if lock_path.is_symlink():
+        raise WorksetError(f"Refusing symlinked configuration lock: {lock_path}")
+    with lock_path.open("a") as stream:
+        mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        try:
+            fcntl.flock(stream, mode | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise WorksetError(
+                f"Configuration is in use by another edit or feature start: {path}"
+            ) from exc
+        try:
+            yield
+        finally:
+            fcntl.flock(stream, fcntl.LOCK_UN)
 
 
 @contextmanager

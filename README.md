@@ -6,10 +6,20 @@ Workset groups isolated Git worktrees for one feature into a VS Code workspace.
 Your original checkouts stay on their current branches, including any uncommitted
 work. Each repository retains its own history, tests and pull requests.
 
-This is the **local-workflow MVP**: `init`, `install-skill`, `doctor`, `start`, `open`,
-and `status`.
+This is the **local-workflow MVP**, organized into command groups:
+
+```text
+workset init [--include-skill]     Initialize the workspace configuration
+workset doctor                    Validate configuration and clones
+workset repo list|add|remove       Manage configured repositories
+workset feature start|open|status  Manage feature workspaces
+workset skill install              Install agent instructions in an existing workspace
+```
+
 Optional GitHub integration only reads PRs and check results. Publishing, tracker
 synchronization, integration-test adapters, and cleanup are not implemented yet.
+Use `workset <group> --help` for group-specific commands. The former flat command
+names are no longer supported.
 
 ## Requirements and installation
 
@@ -41,18 +51,18 @@ Given sibling clones `api/`, `web/`, and `docs/`, run from their parent:
 ```bash
 workset init --repo api=api --repo web=web --repo docs=docs
 workset doctor
-workset start FEATURE-42 --title "User preferences" --repos api,web,docs --dry-run
-workset start FEATURE-42 --title "User preferences" --repos api,web,docs
-workset open FEATURE-42
-workset status FEATURE-42
-workset status FEATURE-42 --github
+workset feature start FEATURE-42 --title "User preferences" --repos api,web,docs --dry-run
+workset feature start FEATURE-42 --title "User preferences" --repos api,web,docs
+workset feature open FEATURE-42
+workset feature status FEATURE-42
+workset feature status FEATURE-42 --github
 ```
 
 If not installed, substitute `uv run --project /path/to/workset workset` for
 `workset`. An explicit config works from anywhere:
 
 ```bash
-workset --config /path/to/projects/workset.yaml status FEATURE-42 --json
+workset --config /path/to/projects/workset.yaml feature status FEATURE-42 --json
 ```
 
 Configuration lookup walks upward from the current directory; it never searches
@@ -72,10 +82,10 @@ For an already initialized workspace, install the skill without reinitializing o
 changing its configuration:
 
 ```bash
-workset install-skill --dry-run
-workset install-skill
+workset skill install --dry-run
+workset skill install
 # Or specify a configuration from anywhere:
-workset --config /path/to/projects/workset.yaml install-skill
+workset --config /path/to/projects/workset.yaml skill install
 ```
 
 This installs the bundled skill at `.agents/skills/workset/SKILL.md` in the workspace
@@ -85,7 +95,7 @@ under `--feature-root`. The skill ships with the tool, including wheel installs;
 no download or access to the tool's source checkout is required.
 
 Both installation methods refuse to overwrite an existing skill or follow symlinks
-in its destination, and leave unrelated skills intact. `install-skill` requires a
+in its destination, and leave unrelated skills intact. `skill install` requires a
 valid existing configuration, but does not inspect clones, invoke Git, or need
 network access. It never rewrites the configuration. Use `--dry-run` to preview
 without writing files or directories.
@@ -93,7 +103,7 @@ without writing files or directories.
 The `init --include-skill` flag remains optional, and initialization still refuses
 an existing configuration. If initialization writes the configuration but fails to
 install the skill, it reports that the configuration was retained; resolve the
-error and use `install-skill` to retry without reinitializing.
+error and use `skill install` to retry without reinitializing.
 
 ## Configuration
 
@@ -130,13 +140,63 @@ Branches are not automatically adopted if they already exist. Fork head/base
 mappings and GitHub Enterprise API access are not supported in this MVP. Point
 `remote` at the single repository whose base and PRs you intend to use.
 
-`start` fetches the selected remote base branches. It does not merge, stash,
+`feature start` fetches the selected remote base branches. It does not merge, stash,
 reset, install packages, push, create PRs, or edit the original working files.
 The starting commit and base branch are recorded, not silently updated on retry.
 Starting a new feature needs remote access; an already completed start can be
 repeated without fetching. Dry-run never fetches or writes anything. If remote
 HEAD isn't cached, dry-run shows a placeholder; set `base` for an exact offline
 plan. A successful dry-run cannot guarantee a later network operation succeeds.
+
+## Manage repositories
+
+List the configured repos without inspecting clones, fetching or contacting GitHub:
+
+```bash
+workset repo list
+workset repo list --json
+```
+
+The table shows aliases, configured paths, remotes, and base/GitHub overrides. JSON
+also includes absolute resolved paths. This is a configuration listing, not a
+health check; use `doctor` to validate the clones.
+
+Add an existing checkout:
+
+```bash
+workset repo add docs ./docs --dry-run
+workset repo add docs ./docs
+# Optional overrides:
+workset repo add worker ../worker --remote upstream --base trunk --github organization/worker
+```
+
+Unlike paths written directly in YAML or passed to `init --repo`, the `repo add`
+path argument is relative to the **current directory**. It is saved relative to the
+configuration file so subsequent commands do not depend on where you invoked it.
+The command checks the new clone, selected remote and base syntax locally. It does
+not fetch or verify that the base exists remotely. Duplicate aliases, Git common
+directories, and selected remote identities are refused (when existing clones are
+available to inspect); existing entries aren't overwritten.
+
+Remove an unused configuration entry:
+
+```bash
+workset repo remove worker --dry-run
+workset repo remove worker
+```
+
+Removal never deletes checkouts, branches, worktrees, or feature manifests. It
+refuses the last configured repo and any alias referenced by a recorded feature,
+including completed or partially created worksets. Retire those worksets before
+removing their repo. Unreadable/invalid feature manifests prevent removal rather
+than being ignored. Missing source clones can still be removed if unused.
+
+Both edit commands support the global `--config` option and mutation-free
+`--dry-run`. Successful edits atomically rewrite YAML; values are preserved but
+comments and formatting are not. Edits take an exclusive configuration lock;
+feature creation takes a shared lock so it cannot race with removal. The empty
+`.workset.yaml.lock` file beside the default config remains after use; locks release
+on process exit. Manual editors and external Git operations do not use these locks.
 
 ## Layout and recovery
 
@@ -160,8 +220,8 @@ existing resources remain intact:
 
 ```bash
 # Inspect the error, resolve its cause, then resume the same intent:
-workset status FEATURE-42
-workset start FEATURE-42
+workset feature status FEATURE-42
+workset feature start FEATURE-42
 ```
 
 Retries reconcile the manifest against Git and refuse changed identities,
@@ -187,7 +247,7 @@ counts use cached remote refs and may be stale. New workset branches have no
 upstream until you explicitly set one (typically when pushing). JSON output is
 available for `status` and `doctor`.
 
-`status --github` uses read-only REST calls through the existing `gh`
+`feature status --github` uses read-only REST calls through the existing `gh`
 configuration. It displays the latest matching PR (same repository, head and
 base), check runs and commit statuses. These are **not** a branch-protection,
 review-approval or merge-readiness verdict. A PR head differing from local work

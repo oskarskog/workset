@@ -3,6 +3,7 @@
 import json
 import shlex
 import shutil
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Annotated
 
@@ -17,10 +18,17 @@ from workset.features import get_feature, local_status, repo_details, start_feat
 from workset.git import execute
 from workset.github import api_pages, remote_status
 from workset.models import RepoConfig, WorksetError, WorkspaceConfig, safe_component
+from workset.repositories import add_repo, remove_repo
 from workset.skills import bundled_skill, install_skill, skill_destination
-from workset.storage import anchored, atomic_write, find_config, read_config
+from workset.storage import anchored, atomic_write, config_lock, find_config, read_config
 
 app = typer.Typer(no_args_is_help=True, help="Feature workspaces for multi-repository projects.")
+repo_app = typer.Typer(no_args_is_help=True, help="Manage repositories in the workspace config.")
+feature_app = typer.Typer(no_args_is_help=True, help="Create, open and inspect feature workspaces.")
+skill_app = typer.Typer(no_args_is_help=True, help="Manage the bundled agent skill.")
+app.add_typer(repo_app, name="repo")
+app.add_typer(feature_app, name="feature")
+app.add_typer(skill_app, name="skill")
 console = Console()
 errors = Console(stderr=True)
 
@@ -112,7 +120,88 @@ def init(
         fail(exc)
 
 
-@app.command("install-skill")
+@repo_app.command("add")
+def add_repository(
+    ctx: typer.Context,
+    alias: Annotated[str, typer.Argument(help="Unique repository alias.")],
+    path: Annotated[
+        Path, typer.Argument(help="Existing checkout; relative to the current directory.")
+    ],
+    remote: str = "origin",
+    base: Annotated[
+        str | None, typer.Option(help="Base branch; otherwise use remote HEAD.")
+    ] = None,
+    github: Annotated[
+        str | None, typer.Option(help="GitHub OWNER/REPO; normally inferred.")
+    ] = None,
+    dry_run: bool = False,
+):
+    """Add an existing local clone to the configuration. Never clone or fetch."""
+    try:
+        config_path = find_config(ctx.obj["config"])
+        config = add_repo(
+            config_path, alias, path, remote=remote, base=base, github=github, dry_run=dry_run
+        )
+        if dry_run:
+            typer.echo(json.dumps(config.model_dump(), indent=2))
+            typer.echo(f"Would add repository {alias} to {config_path}; no changes made.")
+        else:
+            typer.echo(f"Added repository {alias} ({config.repos[alias].path}) to {config_path}")
+    except (WorksetError, ValueError, OSError) as exc:
+        fail(exc)
+
+
+@repo_app.command("remove")
+def remove_repository(ctx: typer.Context, alias: str, dry_run: bool = False):
+    """Remove an unused config entry, never its checkout, branches or worktrees."""
+    try:
+        config_path = find_config(ctx.obj["config"])
+        config = remove_repo(config_path, alias, dry_run=dry_run)
+        if dry_run:
+            typer.echo(json.dumps(config.model_dump(), indent=2))
+            typer.echo(f"Would remove repository {alias} from {config_path}; no changes made.")
+        else:
+            typer.echo(f"Removed repository {alias} from {config_path}; no Git resources deleted.")
+    except (WorksetError, ValueError, OSError) as exc:
+        fail(exc)
+
+
+@repo_app.command("list")
+def list_repositories(
+    ctx: typer.Context,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+):
+    """List configured repositories without inspecting clones or accessing the network."""
+    try:
+        path, config = configuration(ctx)
+        rows = [
+            {"alias": alias, **entry.model_dump(), "resolved_path": str(anchored(path, entry.path))}
+            for alias, entry in config.repos.items()
+        ]
+        if json_output:
+            typer.echo(json.dumps({"config": str(path), "repos": rows}, indent=2))
+        else:
+            console.print(Text(f"Configuration: {path}"))
+            table = Table("Repo", "Path", "Remote", "Base", "GitHub")
+            for alias, entry in config.repos.items():
+                table.add_row(
+                    *(
+                        Text(value)
+                        for value in (
+                            alias,
+                            entry.path,
+                            entry.remote,
+                            entry.base or "(remote default)",
+                            entry.github or "(auto)",
+                        )
+                    )
+                )
+            console.print(table)
+    except (WorksetError, OSError) as exc:
+        fail(exc)
+
+
+@skill_app.command("install")
 def install_agent_skill(
     ctx: typer.Context,
     dry_run: Annotated[
@@ -183,7 +272,9 @@ def doctor(
                     f"{'OK' if row['ok'] else 'FAIL'} {row['repo']}: "
                     f"{row.get('error', row.get('path', ''))}"
                 )
-            typer.echo(f"VS Code: {result['code'] or 'not found (open --print-path still works)'}")
+            typer.echo(
+                f"VS Code: {result['code'] or 'not found (feature open --print-path still works)'}"
+            )
             typer.echo(f"GitHub CLI: {result['gh'] or 'not found (optional)'}")
             typer.echo(
                 "Host/sandbox: source clones, Git common dirs and feature paths must all "
@@ -195,10 +286,10 @@ def doctor(
         fail(exc)
 
 
-@app.command()
+@feature_app.command()
 def start(
     ctx: typer.Context,
-    feature_id: Annotated[str, typer.Argument(help="Local workset ID, e.g. HIVE-142.")],
+    feature_id: Annotated[str, typer.Argument(help="Local workset ID, e.g. FEATURE-42.")],
     title: str | None = None,
     repos: Annotated[str | None, typer.Option(help="Comma-separated configured aliases.")] = None,
     dry_run: Annotated[
@@ -207,11 +298,14 @@ def start(
 ):
     """Create isolated branches/worktrees, or safely resume a partial creation."""
     try:
-        path, config = configuration(ctx)
-        aliases = [alias.strip() for alias in repos.split(",")] if repos is not None else None
-        feature, directory = start_feature(
-            path, config, feature_id, title, aliases, dry_run=dry_run
-        )
+        path = find_config(ctx.obj["config"])
+        # Shared locks allow parallel starts but prevent config removal during creation.
+        with nullcontext() if dry_run else config_lock(path, shared=True):
+            config = read_config(path)
+            aliases = [alias.strip() for alias in repos.split(",")] if repos is not None else None
+            feature, directory = start_feature(
+                path, config, feature_id, title, aliases, dry_run=dry_run
+            )
         if dry_run:
             typer.echo(json.dumps(feature.model_dump(), indent=2))
             typer.echo(f"Would create/resume {directory}; no changes made.")
@@ -220,13 +314,14 @@ def start(
             typer.echo(f"Branch: {feature.branch}")
             typer.echo(f"Workspace: {directory / 'feature.code-workspace'}")
             typer.echo(
-                "Open with: " + shlex.join(["workset", "--config", str(path), "open", feature.id])
+                "Open with: "
+                + shlex.join(["workset", "--config", str(path), "feature", "open", feature.id])
             )
     except (WorksetError, ValidationError, OSError) as exc:
         fail(exc)
 
 
-@app.command(name="open")
+@feature_app.command(name="open")
 def open_feature(
     ctx: typer.Context,
     feature_id: str,
@@ -237,10 +332,14 @@ def open_feature(
         path, config = configuration(ctx)
         feature, directory = get_feature(path, config, feature_id)
         if any(row["state"] != "ready" for row in local_status(feature)):
-            raise WorksetError("Workset is incomplete or inconsistent; inspect 'workset status'.")
+            raise WorksetError(
+                "Workset is incomplete or inconsistent; inspect 'workset feature status'."
+            )
         workspace = directory / "feature.code-workspace"
         if workspace.is_symlink() or not workspace.is_file():
-            raise WorksetError("Workspace file missing/unsafe; rerun 'workset start' to repair it.")
+            raise WorksetError(
+                "Workspace file missing/unsafe; rerun 'workset feature start' to repair it."
+            )
         if print_path:
             typer.echo(str(workspace))
         else:
@@ -254,7 +353,7 @@ def open_feature(
         fail(exc)
 
 
-@app.command()
+@feature_app.command()
 def status(
     ctx: typer.Context,
     feature_id: str,

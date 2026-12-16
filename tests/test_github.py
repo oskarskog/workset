@@ -160,7 +160,7 @@ def test_cli_remote_failure_keeps_local_status_usable(workspace, cli, monkeypatc
         raise WorksetError("HTTP 401 bad credentials")
 
     monkeypatch.setattr("workset.github.api_pages", unavailable)
-    result = cli(path, "status", feature.id, "--github", "--json")
+    result = cli(path, "feature", "status", feature.id, "--github", "--json")
     assert result.exit_code == 0, result.output
     row = json.loads(result.stdout)["repos"][0]
     assert row["state"] == "ready"

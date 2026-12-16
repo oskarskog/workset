@@ -37,41 +37,46 @@ def test_init_dry_run_and_invalid_input(tmp_path, repository_factory, cli):
 
 def test_end_to_end_start_status_open_path(workspace, cli):
     path, _, _ = workspace
-    result = cli(path, "start", "CLI-1", "--title", "Example feature", "--repos", "core,cells")
+    result = cli(
+        path, "feature", "start", "CLI-1", "--title", "Example feature", "--repos", "core,cells"
+    )
     assert result.exit_code == 0, result.output
-    result = cli(path, "status", "CLI-1", "--json")
+    result = cli(path, "feature", "status", "CLI-1", "--json")
     assert result.exit_code == 0, result.output
     document = json.loads(result.stdout)
     assert document["id"] == "CLI-1"
     assert [row["state"] for row in document["repos"]] == ["ready", "ready"]
-    result = cli(path, "open", "CLI-1", "--print-path")
+    result = cli(path, "feature", "open", "CLI-1", "--print-path")
     assert result.exit_code == 0, result.output
     assert Path(result.stdout.strip()).is_file()
-    assert cli(path, "start", "CLI-1").exit_code == 0
+    assert cli(path, "feature", "start", "CLI-1").exit_code == 0
 
 
 def test_start_requires_title_and_repositories(workspace, cli):
     path, _, _ = workspace
-    result = cli(path, "start", "CLI-1")
+    result = cli(path, "feature", "start", "CLI-1")
     assert result.exit_code == 1
     assert "--title" in result.output
-    result = cli(path, "start", "CLI-1", "--title", "Example")
+    result = cli(path, "feature", "start", "CLI-1", "--title", "Example")
     assert result.exit_code == 1
     assert "--repos" in result.output
-    result = cli(path, "start", "CLI-1", "--title", "Example", "--repos", "missing")
+    result = cli(path, "feature", "start", "CLI-1", "--title", "Example", "--repos", "missing")
     assert result.exit_code == 1
     assert "Unknown repository" in result.output
 
 
 def test_status_does_not_require_gh_or_fetch(workspace, cli, monkeypatch):
     path, _, _ = workspace
-    assert cli(path, "start", "CLI-1", "--title", "Example", "--repos", "core").exit_code == 0
+    assert (
+        cli(path, "feature", "start", "CLI-1", "--title", "Example", "--repos", "core").exit_code
+        == 0
+    )
 
     def forbidden(*args, **kwargs):
         raise AssertionError("local status must not use gh")
 
     monkeypatch.setattr("workset.cli.remote_status", forbidden)
-    result = cli(path, "status", "CLI-1")
+    result = cli(path, "feature", "status", "CLI-1")
     assert result.exit_code == 0, result.output
     assert "clean" in result.output
     assert "no fetch performed" in result.output
@@ -79,13 +84,16 @@ def test_status_does_not_require_gh_or_fetch(workspace, cli, monkeypatch):
 
 def test_status_reports_dirty_and_commits(workspace, cli):
     path, _, _ = workspace
-    assert cli(path, "start", "CLI-1", "--title", "Example", "--repos", "core").exit_code == 0
+    assert (
+        cli(path, "feature", "start", "CLI-1", "--title", "Example", "--repos", "core").exit_code
+        == 0
+    )
     target = path.parent / ".workset/features/CLI-1/core"
     (target / "added.txt").write_text("hello")
     git(target, "add", ".")
     git(target, "commit", "-m", "Add file")
     (target / "dirty.txt").write_text("not committed")
-    result = cli(path, "status", "CLI-1", "--json")
+    result = cli(path, "feature", "status", "CLI-1", "--json")
     assert result.exit_code == 0, result.output
     row = json.loads(result.stdout)["repos"][0]
     assert row["dirty"] is True
@@ -95,10 +103,13 @@ def test_status_reports_dirty_and_commits(workspace, cli):
 
 def test_bad_worktree_makes_status_nonzero(workspace, cli):
     path, _, sources = workspace
-    assert cli(path, "start", "CLI-1", "--title", "Example", "--repos", "core").exit_code == 0
+    assert (
+        cli(path, "feature", "start", "CLI-1", "--title", "Example", "--repos", "core").exit_code
+        == 0
+    )
     target = path.parent / ".workset/features/CLI-1/core"
     git(sources["core"], "worktree", "remove", str(target))
-    result = cli(path, "status", "CLI-1", "--json")
+    result = cli(path, "feature", "status", "CLI-1", "--json")
     assert result.exit_code == 1
     assert json.loads(result.stdout)["repos"][0]["state"] == "unknown"
 
@@ -108,7 +119,7 @@ def test_config_paths_anchor_to_file_not_cwd(workspace, cli, monkeypatch, tmp_pa
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
-    result = cli(path, "start", "CLI-1", "--title", "Example", "--repos", "core")
+    result = cli(path, "feature", "start", "CLI-1", "--title", "Example", "--repos", "core")
     assert result.exit_code == 0, result.output
     assert (path.parent / ".workset/features/CLI-1/core").is_dir()
     assert not (elsewhere / ".workset").exists()

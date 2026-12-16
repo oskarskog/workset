@@ -265,7 +265,7 @@ def start_feature(
         except (WorksetError, OSError) as exc:
             raise WorksetError(
                 f"{exc}\nStopped {feature_id}; resources were retained. "
-                f"Fix the problem and rerun 'workset start {feature_id}'."
+                f"Fix the problem and rerun 'workset feature start {feature_id}'."
             ) from exc
         return feature, directory
 

@@ -11,7 +11,7 @@ runtime dependencies between repositories.
 
 This skill is installed by `workset init --include-skill` under
 `.agents/skills/workset/` beside the configuration file. For an existing workspace,
-`workset install-skill` installs it without changing the configuration. Both methods
+`workset skill install` installs it without changing the configuration. Both methods
 refuse to overwrite existing skills; `--dry-run` previews without writing.
 
 ## Locate the configuration and check capabilities
@@ -38,6 +38,27 @@ If `workset` is not on PATH, try a fresh login shell. An available source checko
 can also be run with `uv run --project /path/to/workset workset ...`. Do not change
 credentials, install tools, or rewrite remotes merely to make a diagnostic pass.
 
+## Manage configured repositories
+
+Use `workset --config "$WORKSET_CONFIG" repo list` (or `--json`) to inspect
+configured aliases and paths. This reads configuration only, not clone health.
+
+When the user asks to change the repository set:
+
+```bash
+workset --config "$WORKSET_CONFIG" repo add docs ./docs --dry-run
+workset --config "$WORKSET_CONFIG" repo add docs ./docs
+workset --config "$WORKSET_CONFIG" repo remove docs --dry-run
+workset --config "$WORKSET_CONFIG" repo remove docs
+```
+
+The `repo add` checkout path is relative to the current directory and is stored
+relative to the config. Optional `--remote`, `--base` and `--github` override the
+new entry. Addition validates locally without fetching or cloning. Removal only
+edits config; it refuses the last repo or aliases used by existing feature
+manifests. Do not edit manifests to bypass this check. Dry-run makes no changes;
+actual config edits preserve values but rewrite YAML comments/formatting.
+
 ## Start a feature
 
 Before creating resources:
@@ -54,7 +75,7 @@ Before creating resources:
 Preview creation first:
 
 ```bash
-workset --config "$WORKSET_CONFIG" start FEATURE-42 \
+workset --config "$WORKSET_CONFIG" feature start FEATURE-42 \
   --title "User preferences" --repos api,web,docs --dry-run
 ```
 
@@ -64,7 +85,7 @@ remote HEAD is not cached; it does not guarantee network operations will succeed
 When resource creation is authorized and the plan is correct:
 
 ```bash
-(umask 077; workset --config "$WORKSET_CONFIG" start FEATURE-42 \
+(umask 077; workset --config "$WORKSET_CONFIG" feature start FEATURE-42 \
   --title "User preferences" --repos api,web,docs)
 ```
 
@@ -73,15 +94,15 @@ with ambient permissions, potentially exposing copies of private source contents
 A restrictive umask does not repair existing accessible directories. Inspect them
 and report concerns; do not silently chmod shared storage.
 
-`start` fetches base branches and creates local resources, but does not push,
+`feature start` fetches base branches and creates local resources, but does not push,
 stage, commit, or switch the original checkouts' branches. It runs Git with normal
 hook/filter behavior: only use trusted clones and configuration.
 
 ## Work in the feature worktrees
 
 ```bash
-workset --config "$WORKSET_CONFIG" status FEATURE-42 --json
-workset --config "$WORKSET_CONFIG" open FEATURE-42 --print-path
+workset --config "$WORKSET_CONFIG" feature status FEATURE-42 --json
+workset --config "$WORKSET_CONFIG" feature open FEATURE-42 --print-path
 ```
 
 - Use the `repos[].path` values from status to locate worktrees. Edit and run tests
@@ -90,7 +111,7 @@ workset --config "$WORKSET_CONFIG" open FEATURE-42 --print-path
   before editing. A workset does not override repository-specific guidance.
 - Keep commits repository-specific and follow the user's commit policy. Local
   commits do not require GitHub write permissions; do not auto-commit without authorization.
-- Use `open FEATURE-42` to launch VS Code when requested and available. Opening
+- Use `feature open FEATURE-42` to launch VS Code when requested and available. Opening
   workspace files is not sanitization; preserve normal VS Code trust precautions.
 - Explicitly configure local package paths, template refs, service endpoints or
   image versions using each project's supported mechanisms. Matching branch names
@@ -101,8 +122,8 @@ workset --config "$WORKSET_CONFIG" open FEATURE-42 --print-path
 ## Inspect status and recover
 
 ```bash
-workset --config "$WORKSET_CONFIG" status FEATURE-42
-workset --config "$WORKSET_CONFIG" status FEATURE-42 --github
+workset --config "$WORKSET_CONFIG" feature status FEATURE-42
+workset --config "$WORKSET_CONFIG" feature status FEATURE-42 --github
 ```
 
 Local status requires no token and does not fetch. Ahead/behind counts use cached
@@ -116,7 +137,7 @@ On partial creation failure:
 3. Resume the same recorded intent:
 
    ```bash
-   workset --config "$WORKSET_CONFIG" start FEATURE-42
+   workset --config "$WORKSET_CONFIG" feature start FEATURE-42
    ```
 
 Do not hand-edit manifests to bypass identity checks, delete unexpected paths,
@@ -127,8 +148,9 @@ normally remain after use; their existence alone does not mean a lock is held.
 
 ## Publishing and security boundaries
 
-The MVP provides `init`, `install-skill`, `doctor`, `start`, `open`, and `status`.
-It does **not**
+The MVP provides workspace-level `init` and `doctor`, `repo add/list/remove`,
+`feature start/open/status`, and `skill install`. Use `workset <group> --help` to
+inspect a group's commands; do not use the former flat command names. It does **not**
 provide `publish`, tracker synchronization, integration adapters, or cleanup.
 Do not invent commands for these operations.
 

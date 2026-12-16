@@ -10,8 +10,9 @@ keeps its own branch, history, tests and PR. Workset does not automatically conn
 runtime dependencies between repositories.
 
 This skill is installed by `workset init --include-skill` under
-`.agents/skills/workset/` beside the configuration file. Initialization does not
-update existing configurations or overwrite existing skills.
+`.agents/skills/workset/` beside the configuration file. For an existing workspace,
+`workset install-skill` installs it without changing the configuration. Both methods
+refuse to overwrite existing skills; `--dry-run` previews without writing.
 
 ## Locate the configuration and check capabilities
 
@@ -126,7 +127,8 @@ normally remain after use; their existence alone does not mean a lock is held.
 
 ## Publishing and security boundaries
 
-The MVP provides `init`, `doctor`, `start`, `open`, and `status`. It does **not**
+The MVP provides `init`, `install-skill`, `doctor`, `start`, `open`, and `status`.
+It does **not**
 provide `publish`, tracker synchronization, integration adapters, or cleanup.
 Do not invent commands for these operations.
 

@@ -6,7 +6,8 @@ Workset groups isolated Git worktrees for one feature into a VS Code workspace.
 Your original checkouts stay on their current branches, including any uncommitted
 work. Each repository retains its own history, tests and pull requests.
 
-This is the **local-workflow MVP**: `init`, `doctor`, `start`, `open`, and `status`.
+This is the **local-workflow MVP**: `init`, `install-skill`, `doctor`, `start`, `open`,
+and `status`.
 Optional GitHub integration only reads PRs and check results. Publishing, tracker
 synchronization, integration-test adapters, and cleanup are not implemented yet.
 
@@ -56,8 +57,8 @@ workset --config /path/to/projects/workset.yaml status FEATURE-42 --json
 
 Configuration lookup walks upward from the current directory; it never searches
 sibling directories. Inside a generated worktree, pass `--config` if the config
-is not in an ancestor directory. Every command uses an explicit feature ID in
-this version. IDs are local identifiers, not implicitly GitHub issue numbers.
+is not in an ancestor directory. Commands that operate on a feature require an
+explicit feature ID. IDs are local identifiers, not implicitly GitHub issue numbers.
 
 ## Agent skill
 
@@ -67,18 +68,32 @@ To include agent instructions when initializing a workspace, add `--include-skil
 workset init --repo api=api --repo web=web --include-skill
 ```
 
+For an already initialized workspace, install the skill without reinitializing or
+changing its configuration:
+
+```bash
+workset install-skill --dry-run
+workset install-skill
+# Or specify a configuration from anywhere:
+workset --config /path/to/projects/workset.yaml install-skill
+```
+
 This installs the bundled skill at `.agents/skills/workset/SKILL.md` in the workspace
 root (the directory containing `workset.yaml`). With an explicit `--config`, the
 skill is installed beside that configuration, not in the invocation directory or
 under `--feature-root`. The skill ships with the tool, including wheel installs;
 no download or access to the tool's source checkout is required.
 
-The flag is optional. It refuses to overwrite an existing skill or follow symlinks
-in its destination, and leaves unrelated skills intact. Use `--dry-run` to preview
-both the configuration and skill paths without writing either. Initialization
-still refuses an existing configuration; this flag is not an update command for
-already initialized workspaces. If installation fails after the configuration is
-written, the error explicitly reports that the configuration was retained.
+Both installation methods refuse to overwrite an existing skill or follow symlinks
+in its destination, and leave unrelated skills intact. `install-skill` requires a
+valid existing configuration, but does not inspect clones, invoke Git, or need
+network access. It never rewrites the configuration. Use `--dry-run` to preview
+without writing files or directories.
+
+The `init --include-skill` flag remains optional, and initialization still refuses
+an existing configuration. If initialization writes the configuration but fails to
+install the skill, it reports that the configuration was retained; resolve the
+error and use `install-skill` to retry without reinitializing.
 
 ## Configuration
 

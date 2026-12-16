@@ -112,6 +112,27 @@ def init(
         fail(exc)
 
 
+@app.command("install-skill")
+def install_agent_skill(
+    ctx: typer.Context,
+    dry_run: Annotated[
+        bool, typer.Option(help="Preview the skill path without creating files or directories.")
+    ] = False,
+):
+    """Install the agent skill in an existing workspace without changing its configuration."""
+    try:
+        path, _ = configuration(ctx)
+        destination = skill_destination(path.parent)
+        content = bundled_skill()
+        if dry_run:
+            typer.echo(f"Would install agent skill at {destination}; no changes made.")
+        else:
+            installed = install_skill(path.parent, content)
+            typer.echo(f"Installed agent skill at {installed}")
+    except (WorksetError, OSError) as exc:
+        fail(exc)
+
+
 @app.command()
 def doctor(
     ctx: typer.Context,
